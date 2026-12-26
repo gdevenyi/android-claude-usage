@@ -36,8 +36,11 @@ import androidx.glance.layout.size
 import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
+import androidx.glance.text.TextAlign
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
+import java.time.Instant
+import kotlin.math.roundToInt
 
 /**
  * Material 3 type scale, in sp at scale 1.0. M3 uses weight 400 for body and
@@ -73,7 +76,7 @@ class UsageWidgetReceiver : GlanceAppWidgetReceiver() {
 
 class RefreshAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        RefreshWorker.refreshNow(context)
+        RefreshWorker.refreshNow(context, force = true)
     }
 }
 
@@ -88,12 +91,21 @@ class UsageWidget : GlanceAppWidget() {
         // session, so anything captured out here never changes on update.
         provideContent {
             val store = Store(context)
+            val now = System.currentTimeMillis()
+            val d = Usage.cached(context)
             GlanceTheme {
                 Body(
                     needsLogin = !store.loggedIn || store.authBroken,
-                    d = Usage.cached(context),
+                    d = d,
                     plan = store.plan,
-                    preds = History.predictions(context),
+                    preds = History.predictions(context, now),
+                    today = DailyTarget.forCurrent(context, d, now),
+                    service = ServiceStatus.cached(context, now),
+                    timeAware = store.timeAwareColors,
+                    showRemaining = store.showRemaining,
+                    lastError = store.lastError,
+                    rateLimitUntil = store.rateLimitUntil,
+                    nowMs = now,
                 )
             }
         }
@@ -105,6 +117,13 @@ class UsageWidget : GlanceAppWidget() {
         d: Usage.Data?,
         plan: String,
         preds: Map<String, History.Prediction>,
+        today: DailyTarget.Result?,
+        service: ServiceStatus.Status?,
+        timeAware: Boolean,
+        showRemaining: Boolean,
+        lastError: String,
+        rateLimitUntil: Long,
+        nowMs: Long,
     ) {
         val size = LocalSize.current
         // Scale from width only. Scaling with height too would grow the
@@ -121,6 +140,7 @@ class UsageWidget : GlanceAppWidget() {
         val usable = size.height.value - Space.MD * 2
         val detailed = usable >= 215f * scale
         val showResets = usable >= 125f * scale
+        val showTodayRow = today != null && usable >= (if ((d?.scoped?.size ?: 0) <= 1) 215f else 245f) * scale
 
         // The body always opens the app (that's where the charts are); the
         // header's refresh icon keeps an in-place refresh at the detailed
@@ -134,15 +154,46 @@ class UsageWidget : GlanceAppWidget() {
         Column(modifier = root, verticalAlignment = Alignment.CenterVertically) {
             when {
                 needsLogin -> Hint("Tap to log in", scale)
-                d == null -> Hint("Tap to open", scale)
-                usable < 80f * scale -> CompactRow(d, scale)
-                else -> Full(d, plan, scale, detailed, showResets, preds)
+                d == null -> Hint(
+                    if (lastError == "rate_limited" && rateLimitUntil > nowMs) {
+                        Fmt.rateLimitText(rateLimitUntil, nowMs)
+                    } else {
+                        "Tap to open"
+                    },
+                    scale,
+                )
+                usable < 80f * scale -> CompactRow(
+                    d = d,
+                    today = today,
+                    service = service,
+                    timeAware = timeAware,
+                    showRemaining = showRemaining,
+                    wide = size.width.value >= 210f,
+                    scale = scale,
+                    nowMs = nowMs,
+                )
+                else -> Full(
+                    d = d,
+                    plan = plan,
+                    scale = scale,
+                    detailed = detailed,
+                    showResets = showResets,
+                    showTodayRow = showTodayRow,
+                    preds = preds,
+                    today = today,
+                    service = service,
+                    timeAware = timeAware,
+                    showRemaining = showRemaining,
+                    lastError = lastError,
+                    rateLimitUntil = rateLimitUntil,
+                    nowMs = nowMs,
+                )
             }
         }
     }
 
     // Glance containers hold at most 10 direct children and silently drop the
-    // rest, so every section below emits exactly one child of the root Column.
+    // rest, so every section below emits one child of the root Column (7 max).
     @Composable
     private fun ColumnScope.Full(
         d: Usage.Data,
@@ -150,41 +201,93 @@ class UsageWidget : GlanceAppWidget() {
         scale: Float,
         detailed: Boolean,
         showResets: Boolean,
+        showTodayRow: Boolean,
         preds: Map<String, History.Prediction>,
+        today: DailyTarget.Result?,
+        service: ServiceStatus.Status?,
+        timeAware: Boolean,
+        showRemaining: Boolean,
+        lastError: String,
+        rateLimitUntil: Long,
+        nowMs: Long,
     ) {
         if (detailed) {
-            Header(plan, scale)
+            Header(plan, service, scale)
             Spacer(GlanceModifier.defaultWeight())
         }
 
-        BarBlock("Session (5h)", d.session, false, scale, detailed, showResets, preds["session"])
+        val suffix = if (showRemaining) " left" else ""
+        BarBlock(
+            label = "Session (5h)$suffix",
+            w = d.session,
+            withDay = false,
+            periodMs = History.SESSION_MS,
+            idleText = "Not started",
+            scale = scale,
+            detailed = detailed,
+            showResets = showResets,
+            pred = preds["session"],
+            timeAware = timeAware,
+            showRemaining = showRemaining,
+            nowMs = nowMs,
+        )
         if (detailed) Spacer(GlanceModifier.defaultWeight())
         else Spacer(GlanceModifier.height((Space.MD * scale).dp))
-        BarBlock("Weekly (7d)", d.weekly, true, scale, detailed, showResets, preds["weekly"])
+        BarBlock(
+            label = "Weekly (7d)$suffix",
+            w = d.weekly,
+            withDay = true,
+            periodMs = History.WEEKLY_MS,
+            idleText = "—",
+            scale = scale,
+            detailed = detailed,
+            showResets = showResets,
+            pred = preds["weekly"],
+            timeAware = timeAware,
+            showRemaining = showRemaining,
+            nowMs = nowMs,
+        )
 
         if (detailed) {
             Spacer(GlanceModifier.defaultWeight())
-            Footer(d, scale, preds)
+            Footer(
+                d = d,
+                scale = scale,
+                preds = preds,
+                today = if (showTodayRow) today else null,
+                service = service,
+                timeAware = timeAware,
+                showRemaining = showRemaining,
+                lastError = lastError,
+                rateLimitUntil = rateLimitUntil,
+                nowMs = nowMs,
+            )
         }
     }
 
     @Composable
-    private fun Header(plan: String, scale: Float) {
+    private fun Header(plan: String, service: ServiceStatus.Status?, scale: Float) {
         Row(
             modifier = GlanceModifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Logo(scale)
-            Spacer(GlanceModifier.width((Space.SM * scale).dp))
-            Text(
-                "Claude Usage",
-                maxLines = 1,
-                style = TextStyle(
-                    color = GlanceTheme.colors.onSurface,
-                    fontSize = (Type.TITLE_MEDIUM * scale).sp,
-                    fontWeight = FontWeight.Medium,
-                ),
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Logo(scale)
+                Spacer(GlanceModifier.width((Space.SM * scale).dp))
+                Text(
+                    "Claude Usage",
+                    maxLines = 1,
+                    style = TextStyle(
+                        color = GlanceTheme.colors.onSurface,
+                        fontSize = (Type.TITLE_MEDIUM * scale).sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                )
+                if (service != null) {
+                    Spacer(GlanceModifier.width((Space.XS * scale).dp))
+                    StatusDot(ServiceStatus.colorRes(service), scale)
+                }
+            }
             Spacer(GlanceModifier.defaultWeight())
             if (plan.isNotEmpty()) {
                 // Keeps the chip off the title when the weighted gap collapses.
@@ -220,36 +323,50 @@ class UsageWidget : GlanceAppWidget() {
         )
     }
 
-    /** Label + right-aligned percent, the bar, and the reset countdown. */
+    /** Label + active dot + right-aligned percent, the bar, and the reset countdown. */
     @Composable
     private fun BarBlock(
         label: String,
         w: Usage.Window?,
         withDay: Boolean,
+        periodMs: Long,
+        idleText: String,
         scale: Float,
         detailed: Boolean,
         showResets: Boolean,
         pred: History.Prediction?,
+        timeAware: Boolean,
+        showRemaining: Boolean,
+        nowMs: Long,
     ) {
-        val pct = w?.pctInt ?: 0
+        val pct = Fmt.shownPct(w?.pct ?: 0.0, showRemaining)
+        val progress = Fmt.shownProgress(w?.pct ?: 0.0, showRemaining) / 100f
+        val tone = severity(w, timeAware, periodMs, null, nowMs)
         Column(modifier = GlanceModifier.fillMaxWidth()) {
             Row(
                 modifier = GlanceModifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    Fmt.label(label, w),
-                    style = TextStyle(
-                        color = GlanceTheme.colors.onSurface,
-                        fontSize = (Type.TITLE_SMALL * scale).sp,
-                        fontWeight = FontWeight.Medium,
-                    ),
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        label,
+                        maxLines = 1,
+                        style = TextStyle(
+                            color = GlanceTheme.colors.onSurface,
+                            fontSize = (Type.TITLE_SMALL * scale).sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                    )
+                    if (w?.active == true) {
+                        Spacer(GlanceModifier.width((Space.XS * scale).dp))
+                        ActiveDot(scale)
+                    }
+                }
                 Spacer(GlanceModifier.defaultWeight())
                 Text(
                     "$pct%",
                     style = TextStyle(
-                        color = severity(w),
+                        color = tone,
                         fontSize = (Type.TITLE_LARGE * scale).sp,
                         fontWeight = FontWeight.Medium,
                     ),
@@ -257,16 +374,16 @@ class UsageWidget : GlanceAppWidget() {
             }
             Spacer(GlanceModifier.height((Space.XS * scale).dp))
             LinearProgressIndicator(
-                progress = pct / 100f,
+                progress = progress,
                 // M3 linear progress is a 4dp track.
                 modifier = GlanceModifier.fillMaxWidth().height((Space.XS * scale).dp),
-                color = severity(w),
+                color = tone,
                 backgroundColor = GlanceTheme.colors.surfaceVariant,
             )
             if (showResets) {
                 Spacer(GlanceModifier.height((Space.XS * scale).dp))
                 Text(
-                    Fmt.resetLine(w?.resetsAt, withDay, detailed, Fmt.outMark(pred, withDay)),
+                    Fmt.resetLine(w?.resetsAt, withDay, detailed, Fmt.outMark(pred, withDay), idleText),
                     maxLines = 1,
                     style = TextStyle(
                         color = GlanceTheme.colors.onSurfaceVariant,
@@ -278,84 +395,45 @@ class UsageWidget : GlanceAppWidget() {
     }
 
     @Composable
-    private fun Footer(d: Usage.Data, scale: Float, preds: Map<String, History.Prediction>) {
+    private fun Footer(
+        d: Usage.Data,
+        scale: Float,
+        preds: Map<String, History.Prediction>,
+        today: DailyTarget.Result?,
+        service: ServiceStatus.Status?,
+        timeAware: Boolean,
+        showRemaining: Boolean,
+        lastError: String,
+        rateLimitUntil: Long,
+        nowMs: Long,
+    ) {
         Column(modifier = GlanceModifier.fillMaxWidth()) {
-            if (d.scoped.isNotEmpty()) {
+            if (service?.hasProblem == true) {
                 Text(
-                    "By model (7d)",
+                    "⚠ ${service.compactLine()}",
+                    maxLines = 1,
                     style = TextStyle(
-                        color = GlanceTheme.colors.onSurface,
-                        fontSize = (Type.TITLE_SMALL * scale).sp,
+                        color = ColorProvider(ServiceStatus.colorRes(service)),
+                        fontSize = (Type.BODY_SMALL * scale).sp,
                         fontWeight = FontWeight.Medium,
                     ),
                 )
-                Spacer(GlanceModifier.height((Space.SM * scale).dp))
-                d.scoped.take(2).forEach { s ->
-                    Row(
-                        modifier = GlanceModifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            Fmt.label(s.name, s.window),
-                            maxLines = 1,
-                            style = TextStyle(
-                                color = GlanceTheme.colors.onSurfaceVariant,
-                                fontSize = (Type.BODY_MEDIUM * scale).sp,
-                            ),
-                        )
-                        // A model limit can reset apart from the weekly one;
-                        // only then is its own reset worth the width.
-                        Fmt.ownReset(s.window.resetsAt, d.weekly?.resetsAt)?.let {
-                            Spacer(GlanceModifier.width((Space.XS * scale).dp))
-                            Text(
-                                "resets ${Fmt.reset(it, true)}",
-                                maxLines = 1,
-                                style = TextStyle(
-                                    color = GlanceTheme.colors.onSurfaceVariant,
-                                    fontSize = (Type.BODY_SMALL * scale).sp,
-                                ),
-                            )
-                        }
-                        Spacer(GlanceModifier.defaultWeight())
-                        LinearProgressIndicator(
-                            progress = s.window.pctInt / 100f,
-                            modifier = GlanceModifier
-                                .width((72f * scale).dp)
-                                .height((Space.XS * scale).dp),
-                            color = severity(s.window),
-                            backgroundColor = GlanceTheme.colors.surfaceVariant,
-                        )
-                        Spacer(GlanceModifier.width((Space.SM * scale).dp))
-                        Text(
-                            "${s.window.pctInt}%",
-                            style = TextStyle(
-                                color = severity(s.window),
-                                fontSize = (Type.LABEL_LARGE * scale).sp,
-                                fontWeight = FontWeight.Medium,
-                            ),
-                        )
-                    }
-                }
-                // A model row has no width left for a reset line, so the
-                // forecast gets its own — and only when there is one to show,
-                // which keeps the tier's height budget intact the rest of the
-                // time. Rows above are flush, so no spacer.
-                val risk = d.scoped.firstOrNull { preds[it.name]?.atRisk == true }
-                if (risk != null) {
-                    Text(
-                        risk.name + Fmt.outMark(preds[risk.name], true),
-                        maxLines = 1,
-                        style = TextStyle(
-                            color = GlanceTheme.colors.onSurfaceVariant,
-                            fontSize = (Type.BODY_SMALL * scale).sp,
-                        ),
-                    )
-                }
+                Spacer(GlanceModifier.height((Space.XS * scale).dp))
+            }
+
+            if (today != null) {
+                TodayRow(today, showRemaining, scale)
                 Spacer(GlanceModifier.height((Space.SM * scale).dp))
             }
+
+            if (d.scoped.isNotEmpty()) {
+                ModelsBlock(d, scale, preds, timeAware, showRemaining, nowMs)
+                Spacer(GlanceModifier.height((Space.SM * scale).dp))
+            }
+
             Text(
-                if (Fmt.stale(d.fetchedAt)) "Stale — updated ${Fmt.age(d.fetchedAt)}"
-                else "Updated ${Fmt.age(d.fetchedAt)}",
+                Fmt.statusFooter(d, lastError, rateLimitUntil, nowMs),
+                maxLines = 1,
                 style = TextStyle(
                     color = GlanceTheme.colors.onSurfaceVariant,
                     fontSize = (Type.LABEL_SMALL * scale).sp,
@@ -365,39 +443,220 @@ class UsageWidget : GlanceAppWidget() {
         }
     }
 
-    /** Shortest form: logo + the two headline numbers. */
     @Composable
-    private fun CompactRow(d: Usage.Data, scale: Float) {
+    private fun TodayRow(today: DailyTarget.Result, showRemaining: Boolean, scale: Float) {
+        val tone = if (today.idle) GlanceTheme.colors.onSurfaceVariant
+        else ColorProvider(DailyTarget.colorRes(today))
+        Row(
+            modifier = GlanceModifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "Today (${today.target.roundToInt()}%)",
+                maxLines = 1,
+                style = TextStyle(
+                    color = GlanceTheme.colors.onSurfaceVariant,
+                    fontSize = (Type.BODY_MEDIUM * scale).sp,
+                ),
+            )
+            Spacer(GlanceModifier.defaultWeight())
+            LinearProgressIndicator(
+                progress = Fmt.todayProgress(today, showRemaining) / 100f,
+                modifier = GlanceModifier
+                    .width((72f * scale).dp)
+                    .height((Space.XS * scale).dp),
+                color = tone,
+                backgroundColor = GlanceTheme.colors.surfaceVariant,
+            )
+            Spacer(GlanceModifier.width((Space.SM * scale).dp))
+            Text(
+                Fmt.todayText(today, showRemaining),
+                style = TextStyle(
+                    color = tone,
+                    fontSize = (Type.LABEL_LARGE * scale).sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+            )
+        }
+    }
+
+    @Composable
+    private fun ModelsBlock(
+        d: Usage.Data,
+        scale: Float,
+        preds: Map<String, History.Prediction>,
+        timeAware: Boolean,
+        showRemaining: Boolean,
+        nowMs: Long,
+    ) {
+        val heading = if (d.scoped.any { it.scope != "model" || it.window.group == "session" }) {
+            "By model & scope"
+        } else {
+            "By model (7d)"
+        }
+        Column(modifier = GlanceModifier.fillMaxWidth()) {
+            Text(
+                heading,
+                style = TextStyle(
+                    color = GlanceTheme.colors.onSurface,
+                    fontSize = (Type.TITLE_SMALL * scale).sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+            )
+            Spacer(GlanceModifier.height((Space.XS * scale).dp))
+            d.scoped.take(2).forEach { s ->
+                ModelRow(s, d.weekly?.resetsAt, scale, timeAware, showRemaining, nowMs)
+            }
+            val risk = d.scoped.firstOrNull { preds[it.name]?.atRisk == true }
+            if (risk != null) {
+                Text(
+                    risk.name + Fmt.outMark(preds[risk.name], true),
+                    maxLines = 1,
+                    style = TextStyle(
+                        color = GlanceTheme.colors.onSurfaceVariant,
+                        fontSize = (Type.BODY_SMALL * scale).sp,
+                    ),
+                )
+            }
+        }
+    }
+
+    @Composable
+    private fun ModelRow(
+        s: Usage.Scoped,
+        weeklyResetsAt: Instant?,
+        scale: Float,
+        timeAware: Boolean,
+        showRemaining: Boolean,
+        nowMs: Long,
+    ) {
+        val pct = Fmt.shownPct(s.window.pct, showRemaining)
+        val progress = Fmt.shownProgress(s.window.pct, showRemaining) / 100f
+        val tone = severity(s.window, timeAware, s.window.periodMs, weeklyResetsAt, nowMs)
+        val resetNote = Fmt.ownResetNote(s.window.resetsAt, weeklyResetsAt)
+        Column(modifier = GlanceModifier.fillMaxWidth()) {
+            Row(
+                modifier = GlanceModifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        s.name,
+                        maxLines = 1,
+                        style = TextStyle(
+                            color = GlanceTheme.colors.onSurfaceVariant,
+                            fontSize = (Type.BODY_MEDIUM * scale).sp,
+                        ),
+                    )
+                    if (s.window.active) {
+                        Spacer(GlanceModifier.width((Space.XS * scale).dp))
+                        ActiveDot(scale)
+                    }
+                }
+                Spacer(GlanceModifier.defaultWeight())
+                LinearProgressIndicator(
+                    progress = progress,
+                    modifier = GlanceModifier
+                        .width((72f * scale).dp)
+                        .height((Space.XS * scale).dp),
+                    color = tone,
+                    backgroundColor = GlanceTheme.colors.surfaceVariant,
+                )
+                Spacer(GlanceModifier.width((Space.SM * scale).dp))
+                Text(
+                    "$pct%",
+                    style = TextStyle(
+                        color = tone,
+                        fontSize = (Type.LABEL_LARGE * scale).sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                )
+            }
+            // Own reset note sits on a right-aligned subline so every model's
+            // progress bar stays aligned.
+            if (resetNote != null) {
+                Text(
+                    resetNote,
+                    maxLines = 1,
+                    modifier = GlanceModifier.fillMaxWidth(),
+                    style = TextStyle(
+                        color = GlanceTheme.colors.onSurfaceVariant,
+                        fontSize = (Type.LABEL_SMALL * scale).sp,
+                        textAlign = TextAlign.End,
+                    ),
+                )
+            }
+        }
+    }
+
+    /** Shortest form: logo + the headline numbers (+ optional Today on wide placements). */
+    @Composable
+    private fun CompactRow(
+        d: Usage.Data,
+        today: DailyTarget.Result?,
+        service: ServiceStatus.Status?,
+        timeAware: Boolean,
+        showRemaining: Boolean,
+        wide: Boolean,
+        scale: Float,
+        nowMs: Long,
+    ) {
         Row(
             modifier = GlanceModifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Logo(scale)
+            if (service?.hasProblem == true) {
+                Spacer(GlanceModifier.width((Space.XS * scale).dp))
+                StatusDot(ServiceStatus.colorRes(service), scale)
+            }
             Spacer(GlanceModifier.width((Space.SM * scale).dp))
-            Pct("S", d.session, scale)
+            Pct(
+                label = "S",
+                text = "${Fmt.shownPct(d.session?.pct ?: 0.0, showRemaining)}%",
+                color = severity(d.session, timeAware, History.SESSION_MS, null, nowMs),
+                scale = scale,
+            )
             Spacer(GlanceModifier.width((Space.MD * scale).dp))
-            Pct("W", d.weekly, scale)
+            Pct(
+                label = "W",
+                text = "${Fmt.shownPct(d.weekly?.pct ?: 0.0, showRemaining)}%",
+                color = severity(d.weekly, timeAware, History.WEEKLY_MS, null, nowMs),
+                scale = scale,
+            )
+            if (wide && today != null) {
+                Spacer(GlanceModifier.width((Space.MD * scale).dp))
+                Pct(
+                    label = "1d",
+                    text = Fmt.todayText(today, showRemaining),
+                    color = if (today.idle) GlanceTheme.colors.onSurfaceVariant
+                    else ColorProvider(DailyTarget.colorRes(today)),
+                    scale = scale,
+                )
+            }
         }
     }
 
     @Composable
-    private fun Pct(label: String, w: Usage.Window?, scale: Float) {
-        Text(
-            "$label ",
-            style = TextStyle(
-                color = GlanceTheme.colors.onSurfaceVariant,
-                fontSize = (Type.LABEL_MEDIUM * scale).sp,
-                fontWeight = FontWeight.Medium,
-            ),
-        )
-        Text(
-            "${w?.pctInt ?: 0}%",
-            style = TextStyle(
-                color = severity(w),
-                fontSize = (Type.TITLE_LARGE * scale).sp,
-                fontWeight = FontWeight.Medium,
-            ),
-        )
+    private fun Pct(label: String, text: String, color: ColorProvider, scale: Float) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "$label ",
+                style = TextStyle(
+                    color = GlanceTheme.colors.onSurfaceVariant,
+                    fontSize = (Type.LABEL_MEDIUM * scale).sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+            )
+            Text(
+                text,
+                style = TextStyle(
+                    color = color,
+                    fontSize = (Type.TITLE_LARGE * scale).sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+            )
+        }
     }
 
     @Composable
@@ -429,10 +688,40 @@ class UsageWidget : GlanceAppWidget() {
         )
     }
 
+    /** Accent dot marking the limit that binds right now. */
+    @Composable
+    private fun ActiveDot(scale: Float) {
+        Image(
+            provider = ImageProvider(R.drawable.ic_dot),
+            contentDescription = "Limit that applies now",
+            colorFilter = ColorFilter.tint(GlanceTheme.colors.primary),
+            modifier = GlanceModifier.size((6f * scale).dp),
+        )
+    }
+
+    /** Service-status dot (green operational, amber degraded, red outage). */
+    @Composable
+    private fun StatusDot(colorRes: Int, scale: Float) {
+        Image(
+            provider = ImageProvider(R.drawable.ic_dot),
+            contentDescription = "Claude service status",
+            colorFilter = ColorFilter.tint(ColorProvider(colorRes)),
+            modifier = GlanceModifier.size((7f * scale).dp),
+        )
+    }
+
     /**
      * Traffic lights: dynamic color can't express "healthy vs nearly spent",
      * and that reading is the point of the widget. Tones are picked per theme
      * so they stay legible on both a light and a dark widget background.
      */
-    private fun severity(w: Usage.Window?): ColorProvider = ColorProvider(Severity.colorRes(w))
+    private fun severity(
+        w: Usage.Window?,
+        timeAware: Boolean,
+        periodMs: Long,
+        fallbackResetsAt: Instant?,
+        nowMs: Long,
+    ): ColorProvider = ColorProvider(
+        Severity.colorRes(w, timeAware, periodMs, fallbackResetsAt, nowMs)
+    )
 }

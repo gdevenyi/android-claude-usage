@@ -6,13 +6,17 @@ import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.util.AttributeSet
+import android.util.TypedValue
 import android.view.View
+import androidx.core.graphics.ColorUtils
 
 /**
  * Percent-over-time line chart: history as solid polylines (split at window
- * resets, so saw-teeth show as separate segments), plus each confident trend
- * as a dashed extension to its reset, with the 100% crossing marked when it
- * lands before the reset. Dumb by design — callers hand it prepared series.
+ * resets, so saw-teeth show as separate segments), an optional dashed
+ * even-pace reference line from 0% to 100% per cycle, plus each confident
+ * trend as a dashed extension to its reset, with the 100% crossing marked
+ * when it lands before the reset. Dumb by design — callers hand it prepared
+ * series.
  */
 class HistoryChartView(context: Context, attrs: AttributeSet?) : View(context, attrs) {
 
@@ -29,6 +33,8 @@ class HistoryChartView(context: Context, attrs: AttributeSet?) : View(context, a
     private var now = 0L
     private var startLabel = ""
     private var endLabel = ""
+    private var paceResetMs: Long? = null
+    private var pacePeriodMs = 0L
 
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -42,13 +48,22 @@ class HistoryChartView(context: Context, attrs: AttributeSet?) : View(context, a
             floatArrayOf(4f * resources.displayMetrics.density, 4f * resources.displayMetrics.density), 0f
         )
     }
+    private val pace = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1f * resources.displayMetrics.density
+        pathEffect = DashPathEffect(
+            floatArrayOf(3f * resources.displayMetrics.density, 3f * resources.displayMetrics.density), 0f
+        )
+    }
     private val thin = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 1f * resources.displayMetrics.density
     }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 10f * resources.displayMetrics.scaledDensity
+        textSize = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_SP, 10f, resources.displayMetrics
+        )
     }
 
     private var gridColor = 0
@@ -66,6 +81,8 @@ class HistoryChartView(context: Context, attrs: AttributeSet?) : View(context, a
         resetMarks: List<Long>,
         gridColor: Int,
         labelColor: Int,
+        paceResetMs: Long? = null,
+        pacePeriodMs: Long = 0L,
     ) {
         this.series = series
         this.now = now
@@ -76,6 +93,8 @@ class HistoryChartView(context: Context, attrs: AttributeSet?) : View(context, a
         this.resetMarks = resetMarks
         this.gridColor = gridColor
         this.labelColor = labelColor
+        this.paceResetMs = paceResetMs
+        this.pacePeriodMs = pacePeriodMs
         this.critColor = context.getColor(R.color.usage_crit)
         invalidate()
     }
@@ -105,6 +124,26 @@ class HistoryChartView(context: Context, attrs: AttributeSet?) : View(context, a
             canvas.drawLine(x(m, w), 0f, x(m, w), h, thin)
         }
         if (now in xMin..xMax) canvas.drawLine(x(now, w), 0f, x(now, w), h, thin)
+
+        // Even-pace reference: sawtooth restarting at each cycle boundary,
+        // 0% at window start to 100% at reset.
+        val pReset = paceResetMs
+        val pPeriod = pacePeriodMs
+        if (pReset != null && pPeriod > 0L) {
+            pace.color = ColorUtils.setAlphaComponent(labelColor, 120)
+            var t = xMin
+            while (t < xMax) {
+                val elapsed = ((t - pReset) % pPeriod + pPeriod) % pPeriod
+                val boundary = t + (pPeriod - elapsed)
+                val segEnd = minOf(boundary, xMax)
+                canvas.drawLine(
+                    x(t, w), y(elapsed.toDouble() / pPeriod * 100.0, h),
+                    x(segEnd, w), y((elapsed + segEnd - t).toDouble() / pPeriod * 100.0, h),
+                    pace,
+                )
+                t = boundary
+            }
+        }
 
         for (s in series) {
             // History: one path per cycle, so resets break the line. Each

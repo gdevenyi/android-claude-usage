@@ -7,6 +7,7 @@ import android.util.Log
 import androidx.glance.appwidget.updateAll
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
+import androidx.work.Data
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
@@ -16,25 +17,65 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import java.util.concurrent.TimeUnit
 
-/** Fetches usage, then pushes the result to both surfaces. */
+/** Fetches usage and service status, then pushes the result to all surfaces. */
 class RefreshWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
 
     override suspend fun doWork(): Result {
-        try {
-            Usage.fetchAndCache(applicationContext)
-            Usage.cached(applicationContext)?.let { History.append(applicationContext, it) }
-        } catch (e: Exception) {
-            // keep showing cached data; surfaces render staleness/auth state themselves
-            Log.w("ClaudeUsage", "refresh failed", e)
+        val repaintOnly = inputData.getBoolean(KEY_REPAINT_ONLY, false)
+        val force = inputData.getBoolean(KEY_FORCE, false)
+        val store = Store(applicationContext)
+
+        if (!repaintOnly) {
+            val now = System.currentTimeMillis()
+            if (store.loggedIn && !store.authBroken) {
+                val blockedByBackoff = !force && store.rateLimitUntil > now
+                if (!blockedByBackoff) {
+                    if (force) {
+                        store.rateLimitRetries = 0
+                        store.rateLimitUntil = 0L
+                    }
+                    try {
+                        Usage.fetchAndCache(applicationContext)
+                        store.lastError = ""
+                        store.rateLimitRetries = 0
+                        store.rateLimitUntil = 0L
+                        Usage.cached(applicationContext)?.let { History.append(applicationContext, it) }
+                    } catch (e: Usage.RateLimited) {
+                        val retries = store.rateLimitRetries + 1
+                        store.rateLimitRetries = retries
+                        store.rateLimitUntil = System.currentTimeMillis() +
+                            Usage.rateLimitBackoffMs(retries, e.retryAfterSec)
+                        store.lastError = "rate_limited"
+                        Log.w("ClaudeUsage", "usage rate limited (retry #$retries)", e)
+                    } catch (e: Auth.AuthFailed) {
+                        if (store.authBroken) store.lastError = "" else store.lastError = "network"
+                        Log.w("ClaudeUsage", "auth failed during refresh", e)
+                    } catch (e: Exception) {
+                        store.lastError = "network"
+                        Log.w("ClaudeUsage", "refresh failed", e)
+                    }
+                }
+            }
+            if (store.statusCheckEnabled) {
+                runCatching { ServiceStatus.fetchAndCache(applicationContext) }
+                    .onFailure { Log.w("ClaudeUsage", "service status check failed", it) }
+            }
         }
+
         UsageWidget().updateAll(applicationContext)
         Notif.update(applicationContext)
-        Notif.runOutAlerts(applicationContext)
+        if (!repaintOnly) {
+            Notif.runOutAlerts(applicationContext)
+            Notif.thresholdAlerts(applicationContext)
+        }
         Notif.armReset(applicationContext, Usage.cached(applicationContext)?.session?.resetsAt)
         return Result.success()
     }
 
     companion object {
+        private const val KEY_FORCE = "force"
+        private const val KEY_REPAINT_ONLY = "repaint_only"
+
         fun schedule(ctx: Context) {
             val req = PeriodicWorkRequestBuilder<RefreshWorker>(
                 Store(ctx).intervalMin.toLong(), TimeUnit.MINUTES
@@ -47,19 +88,30 @@ class RefreshWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
                 .enqueueUniquePeriodicWork("refresh", ExistingPeriodicWorkPolicy.UPDATE, req)
         }
 
-        fun refreshNow(ctx: Context) {
+        fun refreshNow(ctx: Context, force: Boolean = false) {
+            val data = Data.Builder().putBoolean(KEY_FORCE, force).build()
             WorkManager.getInstance(ctx).enqueueUniqueWork(
                 "refresh-now",
                 ExistingWorkPolicy.REPLACE,
-                OneTimeWorkRequestBuilder<RefreshWorker>().build(),
+                OneTimeWorkRequestBuilder<RefreshWorker>().setInputData(data).build(),
+            )
+        }
+
+        /** Repaints widget and notification immediately without network I/O. */
+        fun repaint(ctx: Context) {
+            val data = Data.Builder().putBoolean(KEY_REPAINT_ONLY, true).build()
+            WorkManager.getInstance(ctx).enqueueUniqueWork(
+                "repaint-now",
+                ExistingWorkPolicy.REPLACE,
+                OneTimeWorkRequestBuilder<RefreshWorker>().setInputData(data).build(),
             )
         }
     }
 }
 
-/** Notification tap target: refresh in place. */
+/** Notification refresh button target: forces an immediate fetch. */
 class RefreshReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        RefreshWorker.refreshNow(context)
+        RefreshWorker.refreshNow(context, force = true)
     }
 }

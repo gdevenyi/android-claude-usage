@@ -10,15 +10,35 @@
     <LinearLayout
         android:orientation="horizontal"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content">
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical">
 
-        <TextView
-            android:id="@+id/sessionLabel"
+        <LinearLayout
+            android:orientation="horizontal"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:textAppearance="@style/TextAppearance.Compat.Notification.Title"
-            android:text="Session (5h)" />
+            android:gravity="center_vertical">
+
+            <TextView
+                android:id="@+id/sessionLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:textAppearance="@style/TextAppearance.Compat.Notification.Title"
+                android:text="Session (5h)" />
+
+            <ImageView
+                android:id="@+id/sessionActiveDot"
+                android:layout_width="7dp"
+                android:layout_height="7dp"
+                android:layout_marginStart="5dp"
+                android:src="@drawable/ic_dot"
+                android:tint="?android:attr/colorAccent"
+                android:contentDescription="Limit that applies now"
+                android:visibility="gone" />
+        </LinearLayout>
 
         <TextView
             android:id="@+id/sessionPct"
@@ -48,15 +68,35 @@
         android:orientation="horizontal"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="12dp">
+        android:layout_marginTop="10dp"
+        android:gravity="center_vertical">
 
-        <TextView
-            android:id="@+id/weeklyLabel"
+        <LinearLayout
+            android:orientation="horizontal"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:textAppearance="@style/TextAppearance.Compat.Notification.Title"
-            android:text="Weekly (7d)" />
+            android:gravity="center_vertical">
+
+            <TextView
+                android:id="@+id/weeklyLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:textAppearance="@style/TextAppearance.Compat.Notification.Title"
+                android:text="Weekly (7d)" />
+
+            <ImageView
+                android:id="@+id/weeklyActiveDot"
+                android:layout_width="7dp"
+                android:layout_height="7dp"
+                android:layout_marginStart="5dp"
+                android:src="@drawable/ic_dot"
+                android:tint="?android:attr/colorAccent"
+                android:contentDescription="Limit that applies now"
+                android:visibility="gone" />
+        </LinearLayout>
 
         <TextView
             android:id="@+id/weeklyPct"
@@ -83,25 +123,82 @@
         android:textAppearance="@style/TextAppearance.Compat.Notification.Info" />
 
     <LinearLayout
+        android:id="@+id/todayRow"
+        android:orientation="horizontal"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="10dp"
+        android:gravity="center_vertical"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/todayName"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:maxLines="1"
+            android:ellipsize="end"
+            android:textAppearance="@style/TextAppearance.Compat.Notification.Info" />
+
+        <ProgressBar
+            android:id="@+id/todayBar"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="72dp"
+            android:layout_height="4dp"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="8dp"
+            android:minHeight="4dp"
+            android:maxHeight="4dp"
+            android:max="100" />
+
+        <TextView
+            android:id="@+id/todayPct"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textAppearance="@style/TextAppearance.Compat.Notification.Info" />
+    </LinearLayout>
+
+    <LinearLayout
         android:id="@+id/modelRow"
         android:orientation="horizontal"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
+        android:layout_marginTop="10dp"
         android:gravity="center_vertical">
 
-        <TextView
-            android:id="@+id/modelName"
+        <LinearLayout
+            android:orientation="horizontal"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:textAppearance="@style/TextAppearance.Compat.Notification.Info" />
+            android:gravity="center_vertical">
+
+            <TextView
+                android:id="@+id/modelName"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:textAppearance="@style/TextAppearance.Compat.Notification.Info" />
+
+            <ImageView
+                android:id="@+id/modelActiveDot"
+                android:layout_width="6dp"
+                android:layout_height="6dp"
+                android:layout_marginStart="4dp"
+                android:src="@drawable/ic_dot"
+                android:tint="?android:attr/colorAccent"
+                android:contentDescription="Limit that applies now"
+                android:visibility="gone" />
+        </LinearLayout>
 
         <ProgressBar
             android:id="@+id/modelBar"
             style="?android:attr/progressBarStyleHorizontal"
             android:layout_width="72dp"
             android:layout_height="4dp"
+            android:layout_marginStart="8dp"
             android:layout_marginEnd="8dp"
             android:minHeight="4dp"
             android:maxHeight="4dp"
@@ -115,10 +212,22 @@
     </LinearLayout>
 
     <TextView
+        android:id="@+id/serviceWarn"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:visibility="gone"
+        android:textAppearance="@style/TextAppearance.Compat.Notification.Info" />
+
+    <TextView
         android:id="@+id/updated"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
+        android:layout_marginTop="10dp"
+        android:maxLines="1"
+        android:ellipsize="end"
         android:textAppearance="@style/TextAppearance.Compat.Notification.Info" />
 
 </LinearLayout>

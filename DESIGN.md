@@ -35,14 +35,23 @@ and **required** `User-Agent: claude-code/<version>` (without it: instant
 Fields used (verified against the live endpoint 2026-08-07): the response
 carries a `limits` array, and that is what the app parses —
 
-- `kind: "session"` → the 5h window
+- `kind: "session"` → the 5h window (when absent, session shows "Not started")
 - `kind: "weekly_all"` → the 7d window
-- `kind: "weekly_scoped"` → per-model, name at `scope.model.display_name`
+- other entries (e.g. `kind: "weekly_scoped"`, surface scopes, or kind-only
+  limits such as `team_weekly`) → label from `scope.model`, else
+  `scope.surface`, else readable `kind`; `group` (`"session"` vs `"weekly"`)
+  picks the entry's own window length for time-proportional colour
 
-each with `percent` and `resets_at`. The legacy `five_hour` / `seven_day`
-objects still appear and are used as a fallback, but the legacy
-`seven_day_sonnet` / `seven_day_opus` fields now come back **null**, so the
-per-model breakdown only works via `limits`.
+each with `percent`, `resets_at`, `severity`, and `is_active`. The legacy
+`five_hour` / `seven_day` objects still appear and are used as a fallback,
+and legacy `seven_day_sonnet` / `seven_day_opus` are used only when `limits`
+carries no scoped rows.
+
+Optional service status comes from the public Statuspage summary
+`GET https://status.claude.com/api/v2/summary.json`, watching `Claude Code`
+and `Claude API (api.anthropic.com)` (ignoring `operational` and
+`under_maintenance`, grouping identical statuses, and matching active
+incidents).
 
 The plan badge ("Max 5x") is not in this response. It comes from
 `GET /api/oauth/profile` (same auth headers), field
@@ -83,18 +92,35 @@ custom base-URL/proxy mode, i18n (English only).
   the risk goes away and comes back. Quiet when the run-out is less than
   15 min before the reset (`RunOut.MIN_LEAD_MS`). Its own channel and its
   own switch (on by default), independent of the ongoing notification.
-- **Activity**: settings — Log in/Log out with Claude (status + plan),
-  notification on/off, run-out alerts on/off, refresh interval
-  15/30/60 min — then a **Details**
-  section for what the widget has no room for, then the charts.
-  Details shows the weekly share per product (`seven_day_breakdown.rows`:
-  Claude Code, Chats, …) as bars in the primary colour, since a share is
-  not a risk. It counts all products, as it comes from the server. Below
-  it, the extra-usage budget (`extra_usage`): "€12.40 / €50.00 spent"
-  in the account's own currency and `decimal_places`, with a bar in the
-  traffic lights (money spent is a risk), and "Disabled: out of credits"
-  when the server holds the budget off. A budget the user turned off
-  stays hidden. The section hides while it has nothing to show.
+- **Threshold alerts**: an audible notification on its own channel and switch
+  (on by default) when usage crosses 50/80/95% session, 95% weekly, or
+  50/80/95% capped extra usage, or resets after reaching ≥95%. When
+  time-proportional colouring is enabled, alerts below 90% stay quiet while
+  usage is on or below elapsed window time.
+- **Activity**: header with optional `status.claude.com` dot and manual
+  refresh button, outage/error banners when active, settings — Log in/Log out
+  with Claude (status + plan), ongoing notification, run-out alerts,
+  threshold alerts, time-proportional colours, show remaining instead of
+  used, daily target ("Today") with workday schedule (Mon–Fri, Sun–Thu, or
+  every day), `status.claude.com` check, refresh interval 15/30/60 min —
+  then a **Details** section for what the widget has no room for, then the
+  charts. Details shows:
+  - **Today (daily target)** when enabled, computed from the weekly reset and
+    logged weekly samples in `usage-log.jsonl` (with "Counted from HH:mm"
+    when no midnight baseline exists and "—" on an idle day off).
+  - **By model & scope**, listing every scoped limit with its accent active
+    dot, own window colour, and right-aligned reset subline when it differs
+    from the weekly reset.
+  - **Weekly by product** (`seven_day_breakdown.rows`: Claude Code, Chats, …)
+    as bars in the primary colour, since a share is not a risk.
+  - **Extra usage** (`extra_usage`): `"€12.40 / €50.00 spent"` or
+    `"3.20 EUR / Unlimited spent"` in the uppercased account currency (with
+    ISO 4217 zero-decimal currency fallback when `decimal_places` is omitted),
+    a traffic-light bar when capped, and friendly server disabled reasons
+    (`Out of credits`, `Spend limit reached`, `Billing disabled`). A budget
+    the user turned off stays hidden.
+  The charts draw a dashed even-pace reference line per cycle when
+  time-proportional colours are enabled.
 
 ## Styling — Material 3
 
@@ -119,20 +145,29 @@ Both surfaces follow the M3 token conventions rather than ad-hoc values:
 
 ## Behavior
 
-- WorkManager periodic refresh, default 15 min (platform floor).
+- WorkManager periodic refresh, default 15 min (platform floor). HTTP 429
+  rate limits honour `Retry-After` (plus 10 s) or escalate 15 / 30 / 60 min,
+  skipping periodic polls until backoff expires while keeping cached data;
+  manual refresh overrides backoff.
 - Cache last good response; show data age when stale; dead token →
   "log in again" state in widget/notification.
-- Colors: green <50%, yellow <80%, red ≥80%. Each `limits` entry also
-  carries a server `severity`; it can raise the level, never lower it.
-  Only `"normal"` has been seen: `"warning"` → yellow and any other value
-  → red are guesses (as in the plasma widget).
+- Colors: time-proportional by default (green ≤75% of elapsed window time,
+  amber ≤100%, red >elapsed or ≥100%), using each limit's own window
+  (`5h`/`7d`); toggleable to fixed thresholds (green <50%, yellow <80%,
+  red ≥80%). Each `limits` entry also carries a server `severity`; only
+  whitelisted elevated values (`warning` → yellow, `critical`/`exceeded` →
+  red, case-insensitive) can raise the level, never lower it, and unknown
+  values map to 0.
+- Optional **Show remaining instead of used** flips displayed percentages and
+  progress bars (`100 - used`) across all surfaces while keeping colours,
+  alerts, extra usage, and charts based on usage.
 - The `limits` entry with `is_active: true` is the limit that binds right
-  now. Its label gets a " •" on the widget (2+ rows), the expanded
-  notification and the chart titles.
+  now. Its label gets an accent-coloured dot outside the eliding text on the
+  widget (2+ rows), the expanded notification, Details rows, and chart titles.
 - A per-model limit can reset at a different time from the weekly window.
   When its `resets_at` is more than 1 min from the weekly one, the widget's
-  by-model row shows "resets Mon 09:00" after the name. The expanded
-  notification has no width for it.
+  by-model row and Details show `"resets in …"` on a right-aligned subline
+  so progress bars stay aligned. The expanded notification has no width for it.
 
 ## Stack & release
 

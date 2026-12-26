@@ -5,4 +5,9 @@
         <item>30 min</item>
         <item>60 min</item>
     </string-array>
+    <string-array name="daily_target_days">
+        <item>Mon–Fri</item>
+        <item>Sun–Thu</item>
+        <item>Every day</item>
+    </string-array>
 </resources>

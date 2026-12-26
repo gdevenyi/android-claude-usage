@@ -5,20 +5,31 @@ An Android port of the ideas in
 [plasma-claude-usage](https://github.com/gdevenyi/plasma-claude-usage).
 
 - **Home-screen widget** — session (5h) and weekly (7d) percentages, colour
-  coded, with progress bars, reset countdowns and the per-model breakdown.
-  It scales with the size you give it, from a 2×1 chip to a full panel.
+  coded against elapsed window time (or fixed 50/80% thresholds), with
+  progress bars, reset countdowns, optional Today daily target, service-status
+  dot, and the per-model breakdown. It scales with the size you give it, from
+  a 2×1 chip to a full panel.
 - **Ongoing notification** — the same numbers in the shade; expand for the
-  full breakdown.
+  full breakdown, optional Today meter, and service outage warnings.
+- **Alerts** — audible notifications for run-out forecasts ("out ~13:10"),
+  usage thresholds (50/80/95% session, 95% weekly, 50/80/95% extra usage),
+  and quota resets, each on its own notification channel.
+- **Daily target & show remaining** — optionally spread the weekly quota over
+  your workdays (Mon–Fri, Sun–Thu, or every day) as a "Today" progress meter,
+  or flip displayed percentages and bars to show remaining quota instead of
+  used.
+- **Claude service status** — optional check of
+  [status.claude.com](https://status.claude.com) for Claude Code and Claude
+  API incidents, shown as a header status dot and outage card.
 - **History and forecast** — the app charts the current session (5 h) and
-  weekly (7 d) quota windows from start to reset, with the trend extended as
-  a dashed line racing the reset, plus a 3-week history of total and
-  per-model quota. When a
-  trend reaches 100% before the window resets, the widget and notification
-  add a warning ("out ~13:10"). History lives only on the device and is
-  deleted on logout.
+  weekly (7 d) quota windows from start to reset, with a dashed even-pace
+  reference line and the trend extended as a dashed line racing the reset,
+  plus a 3-week history of total and per-model quota. History lives only on
+  the device and is deleted on logout.
 - Tap the widget or the notification to open the app (which also refreshes).
-  The notification's **Refresh** button and the widget's ↻ icon refresh in
-  place. Otherwise it updates every 15 minutes in the background.
+  The notification's **Refresh** button, the widget's ↻ icon, and the app's
+  refresh button force an immediate fetch. Otherwise it updates every 15
+  minutes in the background, with automatic backoff on HTTP 429 rate limits.
 
 ## Screenshots
 
@@ -116,9 +127,11 @@ your browser history could finish it while the code is still valid. Completing
 
 ## Settings
 
-Log in / log out, turn the ongoing notification on or off, and choose the
-refresh interval (15, 30 or 60 minutes — 15 is the shortest Android's
-background scheduler allows).
+Log in / log out, turn the ongoing notification, run-out alerts, threshold
+alerts, time-proportional colours, show-remaining mode, daily target
+(Mon–Fri, Sun–Thu, or every day), and `status.claude.com` checks on or off,
+and choose the refresh interval (15, 30 or 60 minutes — 15 is the shortest
+Android's background scheduler allows).
 
 ## Support
 
