@@ -8,7 +8,7 @@ Ongoing notification
 
 The same numbers in the shade, with progress bars. Expand it for both windows with their reset times and the per-model breakdown.
 
-Both surfaces refresh in the background every 15 minutes, and tapping either one refreshes immediately. Percentages are colour coded: green below 50%, amber below 80%, red above.
+Both surfaces refresh in the background every 15 minutes (with automatic rate-limit backoff), and tapping refresh forces an immediate update. Percentages are colour coded against elapsed window time by default, or against fixed 50% / 80% thresholds. Optional settings let you display remaining quota instead of used, track a workday Daily Target ("Today"), get threshold and run-out alerts, and monitor status.claude.com for Claude Code and API incidents.
 
 Signing in
 

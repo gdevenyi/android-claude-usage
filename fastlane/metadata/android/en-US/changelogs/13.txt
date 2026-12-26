@@ -1,0 +1,5 @@
+Time-proportional usage colours (with a fixed-threshold toggle) and dashed even-pace lines on the charts.
+
+New options: show remaining quota instead of used, a Daily Target ("Today") workday meter, threshold alerts (50/80/95%), and status.claude.com outage checks.
+
+Improved limits and extra usage: accent active-limit dot, aligned per-model reset sublines, surface/kind scopes, unlimited and zero-decimal currencies, clearer disabled reasons, and 429 rate-limit backoff.
